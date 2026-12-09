@@ -180,6 +180,7 @@ function closeEndModal() {
       :show-back="false"
       :answered-people="answeredPeople"
       :winner-people="winnerPeople"
+      :video-id="record?.videoId || ''"
     >
     </PageNav>
 

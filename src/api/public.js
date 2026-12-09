@@ -110,9 +110,16 @@ export async function getExamResult(params, options = {}) {
   return body.data
 }
 
-/** 4.1 获取进入答题页人数（公开统计，进入答题即计数） */
-export async function getAnsweredEntryTotal() {
-  const body = await get(ANSWERED_ENTRY_PATH)
+/**
+ * 4.1 获取顶部「人已答题」展示人数（公开统计）
+ * 传 videoId 时后端按视频生成专属起点；传 drId 时同一访客看到起点附近的小幅浮动值
+ */
+export async function getAnsweredEntryTotal(videoId, drId) {
+  const params = []
+  if (videoId) params.push(`video_id=${encodeURIComponent(videoId)}`)
+  if (drId) params.push(`dr_id=${encodeURIComponent(drId)}`)
+  const query = params.length ? `?${params.join('&')}` : ''
+  const body = await get(`${ANSWERED_ENTRY_PATH}${query}`)
   if (!body || typeof body !== 'object' || !body.data) {
     throw new Error('答题人数加载失败：服务未返回标准数据')
   }

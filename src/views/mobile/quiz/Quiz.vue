@@ -247,6 +247,8 @@ async function onSubmit(answers) {
       :show-back="false"
       :answered-people="answeredPeople"
       :winner-people="winnerPeople"
+      :video-id="videoId"
+      :dr-id="drId"
     >
     </PageNav>
 

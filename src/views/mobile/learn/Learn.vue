@@ -505,6 +505,7 @@ async function goQuiz() {
       :overlay="isCinema"
       :answered-people="answeredPeople"
       :winner-people="winnerPeople"
+      :video-id="videoId || shareVideoId"
     />
 
     <div v-if="error" class="empty">

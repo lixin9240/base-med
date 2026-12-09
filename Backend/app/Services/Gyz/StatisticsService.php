@@ -61,6 +61,30 @@ class StatisticsService
     }
 
     /**
+     * 公共端：H5 顶部「人已答题」展示人数（仅供展示，非真实统计）
+     *
+     * 传入 video_id 时按视频 ID 哈希生成该视频专属的固定起点（1000~4999），
+     * 再按访客 dr_id 在起点附近 ±40 小幅浮动：不同视频起点不同，同一访客同一视频保持一致。
+     * 未传 video_id 时回退为全站访问量 + 2000 保底展示。
+     */
+    public function videoEntryPeopleTotal(?int $videoId, ?string $drId = null): int
+    {
+        if ($videoId === null || $videoId <= 0) {
+            return VisitRecord::query()->count() + 2000;
+        }
+
+        // 每个视频固定的展示起点，保证不同视频数字各不相同
+        $total = 1000 + (crc32('video:' . $videoId) % 4000);
+
+        // 同一视频下按访客编号做小幅浮动，避免所有人都看到完全一样的数字
+        if ($drId !== null && $drId !== '') {
+            $total += (crc32($drId . ':video:' . $videoId) % 81) - 40;
+        }
+
+        return max(0, $total);
+    }
+
+    /**
      * 2.6.2 各视频答题情况
      *
      * @return array<int, array<string, mixed>>

@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/mobile/AppIcon.vue'
 import { getAnsweredEntryTotal } from '@/api/public'
+import { currentDrId } from '@/store/mobile/session'
 
 const props = defineProps({
   title: { type: String, default: '' },
@@ -12,18 +13,31 @@ const props = defineProps({
   // 已答题人数 / 已中奖人数，传 null 则不展示
   answeredPeople: { type: Number, default: null },
   winnerPeople: { type: Number, default: null },
+  // 当前视频 ID / 访客匿名编号（页面已解析时传入；不传则回退到路由参数和本地缓存）
+  videoId: { type: [String, Number], default: '' },
+  drId: { type: String, default: '' },
   // 浮在全屏视频上：透明顶栏、浅色文字。默认关闭，其它页面外观不变
   overlay: { type: Boolean, default: false },
 })
 
+const route = useRoute()
 const router = useRouter()
 
-// 已答题人数：管理端统计大盘 answer_total_times + 2000，接口不可用时回退到 2000 保底
-const MIN_ANSWERED_PEOPLE = 2000
+/** 优先用页面传入的视频 ID，其次兼容路由上的 videoId / video_id 写法 */
+const effectiveVideoId = computed(() => {
+  const fromProps = String(props.videoId ?? '').trim()
+  return fromProps || String(route.query.videoId || route.query.video_id || '')
+})
+
+/** 优先用页面传入的 dr_id，其次按视频 ID 从本地缓存读取 */
+const effectiveDrId = computed(() => props.drId || currentDrId(effectiveVideoId.value))
+
+// 已答题人数：后端按视频生成专属起点（同一视频所有访客看到起点附近略有差异），
+// 接口不可用时回退到页面传入的占位人数
 const remoteAnswered = ref(null)
 const answeredTarget = computed(() => {
   const source = remoteAnswered.value ?? Number(props.answeredPeople) ?? 0
-  return Math.max(MIN_ANSWERED_PEOPLE, Number(source) || 0)
+  return Number(source) || 0
 })
 const hasStats = computed(() => props.answeredPeople !== null || props.winnerPeople !== null)
 const shownAnswered = ref(0)
@@ -32,10 +46,10 @@ let statsRaf = null
 
 async function loadAnsweredPeople() {
   try {
-    const total = await getAnsweredEntryTotal()
-    if (Number.isFinite(total)) remoteAnswered.value = total + 2000
+    const total = await getAnsweredEntryTotal(effectiveVideoId.value, effectiveDrId.value)
+    if (Number.isFinite(total)) remoteAnswered.value = total
   } catch {
-    // 接口不可用时静默回退到 2000 保底
+    // 接口不可用时静默回退到页面传入的占位人数
   }
 }
 
@@ -73,6 +87,11 @@ onMounted(() => {
   // 每次组件挂载都请求一次答题人数接口
   loadAnsweredPeople()
   if (hasStats.value) playStatsCount()
+})
+
+// 视频 ID / 访客编号后到时（如匿名编号异步签发完成）重新请求，保证参数完整
+watch([effectiveVideoId, effectiveDrId], () => {
+  loadAnsweredPeople()
 })
 
 watch(
