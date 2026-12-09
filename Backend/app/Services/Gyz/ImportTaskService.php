@@ -373,11 +373,14 @@ class ImportTaskService
             $video = Video::withTrashed()->where('title', $title)->first();
 
             if (! $video) {
-                $category = Category::withTrashed()->where('name', $this->cell($row, 2))->first();
+                $categoryName = $this->cell($row, 2);
+                $category = $categoryName === ''
+                    ? null
+                    : Category::withTrashed()->where('name', $categoryName)->first();
 
                 $video = Video::create([
                     'title' => $title,
-                    'category_id' => (int) $category->id,
+                    'category_id' => $category?->id,
                     'topic_id' => $courseIdByName[$this->cell($row, 1)] ?? null,
                     'speaker' => $this->cell($row, 3) ?: null,
                     'speaker_title' => $this->cell($row, 4) ?: null,
@@ -899,11 +902,8 @@ class ImportTaskService
 
         $categoryName = $this->cell($row, 2);
 
-        if ($categoryName === '') {
-            return '分类名称不能为空';
-        }
-
-        if (! in_array($categoryName, $categoryNames, true)) {
+        // 分类非必填：留空表示不设置分类
+        if ($categoryName !== '' && ! in_array($categoryName, $categoryNames, true)) {
             return '分类不存在，请先在分类管理中维护';
         }
 

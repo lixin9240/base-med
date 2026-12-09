@@ -28,7 +28,8 @@ class VideoUpdateRequest extends FormRequest
         return [
             'id' => ['required', 'integer', 'min:1'],
             'title' => ['required', 'string', 'max:60'],
-            'category_id' => ['required', 'integer', 'min:1'],
+            // 分类非必填：未传或传 null 时清空分类
+            'category_id' => ['nullable', 'integer', 'min:1'],
             // 同 2.2.3：可选课程参数，未传时保持原归属
             'topic_id' => ['nullable', 'integer', 'min:1'],
             'speaker' => ['required', 'string', 'max:32'],
@@ -55,7 +56,6 @@ class VideoUpdateRequest extends FormRequest
             'id.min' => '视频ID不合法',
             'title.required' => '视频标题不能为空',
             'title.max' => '视频标题不能超过60字',
-            'category_id.required' => '分类ID不能为空',
             'category_id.integer' => '分类ID必须为整数',
             'speaker.required' => '主讲人姓名不能为空',
             'speaker.max' => '主讲人姓名不能超过32字',

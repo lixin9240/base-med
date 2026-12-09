@@ -184,10 +184,9 @@ async function submit() {
   uploadError.value = ''
   let createdId = null
   try {
-    // 页面不展示分类，新增和编辑固定传 category_id = 1
+    // 页面不展示分类，接口分类已改为非必填，不再传 category_id
     const payload = {
       title: draft.title.trim(),
-      category_id: 1,
       speaker: draft.speaker.trim(),
       speaker_title: draft.speakerTitle.trim(),
       speaker_org: draft.speakerOrg.trim(),

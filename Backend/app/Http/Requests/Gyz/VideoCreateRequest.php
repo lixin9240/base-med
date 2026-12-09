@@ -27,7 +27,8 @@ class VideoCreateRequest extends FormRequest
     {
         return [
             'title' => ['required', 'string', 'max:60'],
-            'category_id' => ['required', 'integer', 'min:1'],
+            // 分类非必填：未传时存 NULL
+            'category_id' => ['nullable', 'integer', 'min:1'],
             // 文档 2.2.3 暂无课程参数，先支持可选传入（未传时服务端挂「默认课程」）
             'topic_id' => ['nullable', 'integer', 'min:1'],
             'speaker' => ['required', 'string', 'max:32'],
@@ -51,7 +52,6 @@ class VideoCreateRequest extends FormRequest
         return [
             'title.required' => '视频标题不能为空',
             'title.max' => '视频标题不能超过60字',
-            'category_id.required' => '分类ID不能为空',
             'category_id.integer' => '分类ID必须为整数',
             'speaker.required' => '主讲人姓名不能为空',
             'speaker.max' => '主讲人姓名不能超过32字',

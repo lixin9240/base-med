@@ -129,7 +129,7 @@ class VideoService
         return [
             'id' => (int) $video->id,
             'title' => $video->title,
-            'category_id' => (int) $video->category_id,
+            'category_id' => $video->category_id === null ? null : (int) $video->category_id,
             'category_name' => $video->category->name ?? null,
             'speaker' => $video->speaker,
             'speaker_title' => $video->speaker_title,
@@ -156,11 +156,16 @@ class VideoService
     {
         $adminId = (int) Auth::guard('admin')->id();
 
-        $this->ensureCategoryExists((int) $data['category_id']);
+        // 分类非必填：未传时存 NULL，传了则校验存在
+        $categoryId = isset($data['category_id']) ? (int) $data['category_id'] : null;
+
+        if ($categoryId !== null) {
+            $this->ensureCategoryExists($categoryId);
+        }
 
         $video = Video::create([
             'title' => $data['title'],
-            'category_id' => $data['category_id'],
+            'category_id' => $categoryId,
             // 文档 2.2.3 未包含课程参数，但 video.topic_id 为非空外键，服务端兜底解析
             'topic_id' => $this->resolveTopicId($data['topic_id'] ?? null),
             'speaker' => $data['speaker'],
@@ -207,11 +212,16 @@ class VideoService
             throw new BusinessException(ResponseCode::DATA_NOT_FOUND, '视频不存在');
         }
 
-        $this->ensureCategoryExists((int) $data['category_id']);
+        // 分类非必填：未传或传 null 时清空分类，传了则校验存在
+        $categoryId = isset($data['category_id']) ? (int) $data['category_id'] : null;
+
+        if ($categoryId !== null) {
+            $this->ensureCategoryExists($categoryId);
+        }
 
         $video->update([
             'title' => $data['title'],
-            'category_id' => $data['category_id'],
+            'category_id' => $categoryId,
             // 未传课程参数时保持原归属
             'topic_id' => $this->resolveTopicId($data['topic_id'] ?? null, (int) $video->topic_id),
             'speaker' => $data['speaker'],
