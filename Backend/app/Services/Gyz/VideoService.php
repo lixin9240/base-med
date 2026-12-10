@@ -13,6 +13,7 @@ use App\Models\VideoShareLink;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use OSS\OssClient;
 
 /**
  * 视频管理服务
@@ -346,7 +347,10 @@ class VideoService
             }
 
             // 断点续传：返回原上传任务
-            if ($video->oss_upload_id && (int) $video->transcode_status !== 2) {
+            // 旧版 'upload_' 临时分片任务没有 OSS multipart upload id，重新初始化走新方案
+            if ($video->oss_upload_id
+                && (int) $video->transcode_status !== 2
+                && ! str_starts_with((string) $video->oss_upload_id, 'upload_')) {
                 Log::channel('business')->info('视频上传断点续传', [
                     'admin_id' => (int) Auth::guard('admin')->id(),
                     'video_id' => $videoId,
@@ -360,17 +364,46 @@ class VideoService
                     'parts' => $parts,
                 ];
             }
+
+            // 放弃旧任务的临时分片，避免继续占用 OSS
+            if ($video->oss_upload_id && str_starts_with((string) $video->oss_upload_id, 'upload_')) {
+                try {
+                    Storage::disk('oss')->deleteDirectory('video/parts/' . $video->oss_upload_id);
+                } catch (\Throwable $e) {
+                    // 清理失败不影响重新初始化
+                }
+            }
         }
 
-        $uploadId = 'upload_' . bin2hex(random_bytes(8));
-        $ossPath = 'video/' . date('Y/m') . '/' . $uploadId . '_' . $this->sanitizeFileName($data['file_name']);
+        $objectToken = bin2hex(random_bytes(8));
+        $ossPath = 'video/' . date('Y/m') . '/' . $objectToken . '_' . $this->sanitizeFileName($data['file_name']);
 
         if ($videoId !== null) {
+            // 挂到视频的上传使用 OSS multipart upload：分片由 OSS 在 complete 时直接合并，
+            // 服务器不再把整个文件下载回来再上传一遍，长视频不会卡在 complete 超时。
+            try {
+                $uploadId = $this->ossClient()->initiateMultipartUpload(
+                    $this->ossBucket(),
+                    $this->ossObjectKey($ossPath)
+                );
+            } catch (\Throwable $e) {
+                Log::channel('exception')->error('初始化 OSS 分片上传失败', [
+                    'video_id' => $videoId,
+                    'oss_path' => $ossPath,
+                    'message' => $e->getMessage(),
+                ]);
+
+                throw new BusinessException(ResponseCode::FILE_UPLOAD_FAILED);
+            }
+
             $video->update([
                 'oss_upload_id' => $uploadId,
                 'oss_path' => $ossPath,
                 'transcode_status' => 0,
             ]);
+        } else {
+            // 未关联视频的初始化保持旧的临时分片方案
+            $uploadId = 'upload_' . $objectToken;
         }
 
         Log::channel('business')->info('初始化视频分片上传', [
@@ -400,27 +433,58 @@ class VideoService
     {
         /** @var \Illuminate\Http\UploadedFile $file */
         $file = $data['file'];
+        $uploadId = (string) $data['oss_upload_id'];
 
-        $dir = 'video/parts/' . $data['oss_upload_id'];
+        // 兼容旧上传任务：早期实现把分片落到 OSS 的临时目录，complete 时再下载合并
+        if (str_starts_with($uploadId, 'upload_')) {
+            $dir = 'video/parts/' . $uploadId;
+
+            try {
+                $saved = Storage::disk('oss')->put(
+                    $dir . '/part_' . $data['part_number'],
+                    fopen($file->getRealPath(), 'rb')
+                );
+            } catch (\Throwable $e) {
+                Log::channel('exception')->error('上传视频分片到 OSS 失败', [
+                    'oss_upload_id' => $uploadId,
+                    'part_number' => $data['part_number'],
+                    'message' => $e->getMessage(),
+                ]);
+
+                throw new BusinessException(ResponseCode::FILE_UPLOAD_FAILED);
+            }
+
+            if (! $saved) {
+                throw new BusinessException(ResponseCode::FILE_UPLOAD_FAILED);
+            }
+
+            return;
+        }
+
+        // 新任务：直接把分片写到 OSS multipart upload，complete 时由 OSS 合并
+        $video = Video::query()->where('oss_upload_id', $uploadId)->first();
+
+        if (! $video || ! $video->oss_path) {
+            throw new BusinessException(ResponseCode::FILE_UPLOAD_FAILED, '上传任务不存在或已失效，请重新上传');
+        }
 
         try {
-            $disk = Storage::disk('oss');
-
-            $saved = $disk->put(
-                $dir . '/part_' . $data['part_number'],
-                fopen($file->getRealPath(), 'rb')
+            $this->ossClient()->uploadPart(
+                $this->ossBucket(),
+                $this->ossObjectKey($video->oss_path),
+                $uploadId,
+                [
+                    OssClient::OSS_FILE_UPLOAD => $file->getRealPath(),
+                    OssClient::OSS_PART_NUM => (int) $data['part_number'],
+                ]
             );
         } catch (\Throwable $e) {
             Log::channel('exception')->error('上传视频分片到 OSS 失败', [
-                'oss_upload_id' => $data['oss_upload_id'],
+                'oss_upload_id' => $uploadId,
                 'part_number' => $data['part_number'],
                 'message' => $e->getMessage(),
             ]);
 
-            throw new BusinessException(ResponseCode::FILE_UPLOAD_FAILED);
-        }
-
-        if (! $saved) {
             throw new BusinessException(ResponseCode::FILE_UPLOAD_FAILED);
         }
     }
@@ -485,9 +549,98 @@ class VideoService
             throw new BusinessException(ResponseCode::DATA_NOT_FOUND, '视频不存在');
         }
 
-        $uploadId = $data['oss_upload_id'];
-        $partsDir = 'video/parts/' . $uploadId;
+        $uploadId = (string) $data['oss_upload_id'];
         $disk = Storage::disk('oss');
+
+        // 幂等：complete 可能已在服务端完成但响应丢失（网关超时、前端重试），直接返回结果
+        if ($video->oss_upload_id === $uploadId
+            && (int) $video->transcode_status === 2
+            && $video->video_url) {
+            return $this->uploadCompletePayload($video);
+        }
+
+        // 兼容旧上传任务：从 OSS 临时目录下载分片、合并后再上传
+        if (str_starts_with($uploadId, 'upload_')) {
+            $this->completeLegacyUpload($video, $uploadId, $disk);
+
+            return $this->uploadCompletePayload($video);
+        }
+
+        if (! $video->oss_path) {
+            throw new BusinessException(ResponseCode::FILE_UPLOAD_FAILED, '上传任务不存在或已失效，请重新上传');
+        }
+
+        $ossPath = $video->oss_path;
+        $object = $this->ossObjectKey($ossPath);
+
+        try {
+            $client = $this->ossClient();
+            $info = $client->listParts($this->ossBucket(), $object, $uploadId);
+
+            $parts = collect($info->getListPart())
+                ->map(fn ($part) => [
+                    'PartNumber' => (int) $part->getPartNumber(),
+                    'ETag' => (string) $part->getETag(),
+                ])
+                ->sortBy('PartNumber')
+                ->values()
+                ->all();
+
+            if ($parts === []) {
+                throw new BusinessException(ResponseCode::FILE_UPLOAD_FAILED, '上传分片不存在，请重新上传');
+            }
+
+            // OSS 服务端直接合并分片，不再经过应用服务器下载/重传整个视频
+            $client->completeMultipartUpload($this->ossBucket(), $object, $uploadId, $parts);
+        } catch (BusinessException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            // 重试场景下上一次请求可能已经合并成功：需仍属于当前上传任务且对象存在
+            if ($video->oss_upload_id !== $uploadId || ! $disk->exists($ossPath)) {
+                Log::channel('exception')->error('完成视频分片上传失败', [
+                    'video_id' => $video->id,
+                    'oss_upload_id' => $uploadId,
+                    'oss_path' => $ossPath,
+                    'message' => $e->getMessage(),
+                ]);
+
+                throw new BusinessException(ResponseCode::FILE_UPLOAD_FAILED);
+            }
+        }
+
+        $fileSize = 0;
+
+        try {
+            $fileSize = (int) $disk->size($ossPath);
+        } catch (\Throwable $e) {
+            // 文件大小仅用于展示，读取失败不影响上传结果
+        }
+
+        // 本地模拟：无真实转码服务，合并完成即视为转码完成；
+        // 真实环境由转码服务异步回调更新 transcode_status，并回填时长与封面
+        $video->update([
+            'video_url' => $disk->url($ossPath),
+            'oss_path' => $ossPath,
+            'file_size' => $fileSize,
+            'transcode_status' => 2,
+        ]);
+
+        Log::channel('business')->info('视频上传完成', [
+            'admin_id' => (int) Auth::guard('admin')->id(),
+            'video_id' => $video->id,
+            'oss_upload_id' => $uploadId,
+            'file_size' => $fileSize,
+        ]);
+
+        return $this->uploadCompletePayload($video);
+    }
+
+    /**
+     * 旧版上传任务的完成逻辑：下载 OSS 临时分片、合并后重新上传。
+     */
+    private function completeLegacyUpload(Video $video, string $uploadId, $disk): void
+    {
+        $partsDir = 'video/parts/' . $uploadId;
 
         // 收集已上传分片，按分片序号排序
         if (! $disk->exists($partsDir)) {
@@ -542,8 +695,6 @@ class VideoService
         // 清理分片临时目录
         $disk->deleteDirectory($partsDir);
 
-        // 本地模拟：无真实转码服务，合并完成即视为转码完成；
-        // 真实环境由转码服务异步回调更新 transcode_status，并回填时长与封面
         $video->update([
             'video_url' => $disk->url($ossPath),
             'oss_path' => $ossPath,
@@ -557,7 +708,15 @@ class VideoService
             'oss_upload_id' => $uploadId,
             'file_size' => $fileSize,
         ]);
+    }
 
+    /**
+     * 完成上传接口返回体
+     *
+     * @return array<string, mixed>
+     */
+    private function uploadCompletePayload(Video $video): array
+    {
         return [
             'video_id' => (int) $video->id,
             'video_url' => $video->video_url,
@@ -620,6 +779,32 @@ class VideoService
         $value = SystemConfig::query()->where('config_key', $key)->value('config_value');
 
         return $value === null ? $default : (int) $value;
+    }
+
+    /**
+     * 取 OSS 客户端（multipart 上传需要直接调用 OSS SDK）
+     */
+    private function ossClient(): OssClient
+    {
+        return Storage::disk('oss')->getAdapter()->getClient();
+    }
+
+    /**
+     * OSS Bucket 名称
+     */
+    private function ossBucket(): string
+    {
+        return (string) config('filesystems.disks.oss.bucket');
+    }
+
+    /**
+     * OSS 对象完整 Key（补上 root 前缀）
+     */
+    private function ossObjectKey(string $path): string
+    {
+        $root = trim((string) config('filesystems.disks.oss.root'), '/');
+
+        return $root === '' ? ltrim($path, '/') : $root . '/' . ltrim($path, '/');
     }
 
     /**

@@ -8,6 +8,38 @@ import { COVER_MAX_SIZE_MB, VIDEO_MAX_SIZE_MB } from './constants'
 const VIDEO_TYPES = /^video\/(mp4|webm|ogg|quicktime)$/i
 const IMAGE_TYPES = /^image\/(jpeg|png|webp|gif)$/i
 
+/** 分片 / 完成上传遇到网络抖动时的重试次数与退避间隔 */
+const MAX_ATTEMPTS = 4
+const RETRY_DELAYS = [1000, 3000, 6000]
+const RETRYABLE_STATUS = new Set([400, 408, 425, 429, 500, 502, 503, 504])
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** 网络中断、网关超时、请求被截断可重试；后端已返回业务信封的错误不重试 */
+function isRetryable(error) {
+  if (!error) return false
+  if (error.data && typeof error.data === 'object' && 'code' in error.data) return false
+  // fetch 网络异常没有 status
+  if (!error.status) return true
+  return RETRYABLE_STATUS.has(error.status)
+}
+
+async function withRetry(operation) {
+  let lastError
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    try {
+      return await operation()
+    } catch (error) {
+      lastError = error
+      if (attempt === MAX_ATTEMPTS - 1 || !isRetryable(error)) throw error
+      await sleep(RETRY_DELAYS[attempt] ?? RETRY_DELAYS[RETRY_DELAYS.length - 1])
+    }
+  }
+  throw lastError
+}
+
 function sizeInMb(file) {
   return file.size / 1024 / 1024
 }
@@ -36,11 +68,13 @@ export function validateCoverFile(file) {
  * @returns {Promise<{ video_id: number, video_url?: string, transcode_status?: number }>}
  */
 export async function uploadVideoFile(file, { videoId, onProgress } = {}) {
-  const task = await initAdminVideoUpload({
-    file_name: file.name,
-    file_size: file.size,
-    video_id: videoId,
-  })
+  const task = await withRetry(() =>
+    initAdminVideoUpload({
+      file_name: file.name,
+      file_size: file.size,
+      video_id: videoId,
+    }),
+  )
 
   const partSize = Number(task.part_size) || 5 * 1024 * 1024
   const totalParts = Number(task.parts) || Math.max(1, Math.ceil(file.size / partSize))
@@ -48,16 +82,20 @@ export async function uploadVideoFile(file, { videoId, onProgress } = {}) {
   for (let index = 0; index < totalParts; index += 1) {
     const start = index * partSize
     const chunk = file.slice(start, Math.min(start + partSize, file.size))
-    await uploadAdminVideoChunk({
-      oss_upload_id: task.oss_upload_id,
-      part_number: index + 1,
-      file: chunk,
-    })
+    await withRetry(() =>
+      uploadAdminVideoChunk({
+        oss_upload_id: task.oss_upload_id,
+        part_number: index + 1,
+        file: chunk,
+      }),
+    )
     onProgress?.(Math.round(((index + 1) / totalParts) * 100))
   }
 
-  return completeAdminVideoUpload({
-    oss_upload_id: task.oss_upload_id,
-    video_id: videoId,
-  })
+  return withRetry(() =>
+    completeAdminVideoUpload({
+      oss_upload_id: task.oss_upload_id,
+      video_id: videoId,
+    }),
+  )
 }
