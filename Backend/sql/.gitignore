@@ -1,0 +1,4 @@
+# 备份产物与日志不入库（含业务数据，敏感）
+*
+!.gitignore
+!backup_db.sh
