@@ -39,12 +39,13 @@ class StatisticsService
 
         $totalTimes = (int) ($agg->total_times ?? 0);
         $entryTotal = $this->answeredEntryTotal($isMedicalStaff);
+        // 总点击量：可归属到视频的 visit_record 记录数，保证与各视频点击量合计一致
+        $clickTotal = array_sum($this->clicksByVideo($isMedicalStaff));
 
         return [
             'video_total' => Video::count(),
             'video_online' => Video::query()->where('status', 1)->count(),
-            // 总点击量：visit_record 记录数，按答题第一题「是否医护人员」的作答归属筛选
-            'click_total' => $entryTotal,
+            'click_total' => $clickTotal,
             // 总观看时长（秒）：video_progress.watched_seconds 合计，同样按医护身份筛选
             'watch_total_seconds' => $this->watchTotalSeconds($isMedicalStaff),
             'answer_total_times' => $totalTimes,
@@ -77,7 +78,34 @@ class StatisticsService
         $query = VideoProgress::query();
         $this->applyVisitMedicalStaffFilter($query, $isMedicalStaff, 'video_progress.user_id');
 
-        return (int) $query->sum('watched_seconds');
+        // watched_seconds 为 DECIMAL(9,2)，四舍五入为整秒
+        return (int) round((float) $query->sum('watched_seconds'));
+    }
+
+    /**
+     * 按视频聚合点击量（visit_record 按 COALESCE(video_id, share_link.video_id) 归属，
+     * 仅保留 video 表中存在的视频，与各视频点击量返回的集合一致）。
+     *
+     * @return array<int, int> video_id => click_times
+     */
+    private function clicksByVideo(?int $isMedicalStaff = null): array
+    {
+        $query = VisitRecord::query()
+            ->leftJoin('video_share_link', 'visit_record.share_link_id', '=', 'video_share_link.id');
+
+        $this->applyVisitMedicalStaffFilter($query, $isMedicalStaff);
+
+        return $query
+            ->selectRaw('COALESCE(visit_record.video_id, video_share_link.video_id) AS click_video_id, COUNT(*) AS click_times')
+            ->whereExists(function ($sub) {
+                $sub->selectRaw('1')
+                    ->from('video')
+                    ->whereRaw('video.id = COALESCE(visit_record.video_id, video_share_link.video_id)');
+            })
+            ->groupByRaw('COALESCE(visit_record.video_id, video_share_link.video_id)')
+            ->get()
+            ->mapWithKeys(fn ($row) => [(int) $row->click_video_id => (int) $row->click_times])
+            ->all();
     }
 
     /**
@@ -203,16 +231,7 @@ class StatisticsService
             ->orderBy('id')
             ->get();
 
-        $clicksQuery = VisitRecord::query();
-        $this->applyVisitMedicalStaffFilter($clicksQuery, $isMedicalStaff);
-
-        $clicks = $clicksQuery
-            ->leftJoin('video_share_link', 'visit_record.share_link_id', '=', 'video_share_link.id')
-            ->selectRaw('COALESCE(visit_record.video_id, video_share_link.video_id) AS click_video_id, COUNT(*) AS click_times')
-            ->groupByRaw('COALESCE(visit_record.video_id, video_share_link.video_id)')
-            ->get()
-            ->mapWithKeys(fn ($row) => [(int) $row->click_video_id => (int) $row->click_times])
-            ->all();
+        $clicks = $this->clicksByVideo($isMedicalStaff);
 
         return $videos->map(function (Video $video) use ($clicks) {
             return [
@@ -245,7 +264,7 @@ class StatisticsService
             ->selectRaw('video_id, SUM(watched_seconds) AS watch_seconds')
             ->groupBy('video_id')
             ->get()
-            ->mapWithKeys(fn ($row) => [(int) $row->video_id => (int) $row->watch_seconds])
+            ->mapWithKeys(fn ($row) => [(int) $row->video_id => (int) round((float) $row->watch_seconds)])
             ->all();
 
         return $videos->map(function (Video $video) use ($watches) {
