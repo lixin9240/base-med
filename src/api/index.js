@@ -39,6 +39,7 @@ export { listAdminCategories } from './category'
 export {
   exportAdminStatistics,
   getAdminStatisticsOverview,
+  listAdminStatisticsVideoClicks,
   listAdminStatisticsVideos,
   listAdminStatisticsWrongQuestions,
 } from './statistics'

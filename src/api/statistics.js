@@ -3,6 +3,7 @@ import { get, requestDownload } from './http'
 const OVERVIEW_PATH = '/api/admin/statistics/overview'
 const VIDEO_LIST_PATH = '/api/admin/statistics/video-list'
 const WRONG_QUESTION_PATH = '/api/admin/statistics/wrong-question'
+const VIDEO_CLICKS_PATH = '/api/admin/statistics/video-clicks'
 const EXPORT_PATH = '/api/admin/statistics/export'
 
 /** 数组型响应：兼容 { code, data: [...] } 信封与直接返回数组两种形式 */
@@ -46,6 +47,12 @@ export async function listAdminStatisticsVideos(isMedicalStaff) {
 export async function listAdminStatisticsWrongQuestions(isMedicalStaff) {
   const body = await get(withQuery(WRONG_QUESTION_PATH, isMedicalStaff))
   return unwrapList(body, '最容易答错的题加载失败：服务未返回标准数据')
+}
+
+/** 各视频点击量（2.6.5）：全量数组，不受医护筛选影响 */
+export async function listAdminStatisticsVideoClicks() {
+  const body = await get(VIDEO_CLICKS_PATH)
+  return unwrapList(body, '各视频点击量加载失败：服务未返回标准数据')
 }
 
 /**
