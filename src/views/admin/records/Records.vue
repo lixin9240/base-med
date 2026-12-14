@@ -98,7 +98,11 @@ function toRow(item) {
   }
 }
 
+/** 请求序号：快速切换筛选/翻页时丢弃过期响应 */
+let refreshSeq = 0
+
 async function refreshRecords() {
+  const seq = ++refreshSeq
   loading.value = true
   loadError.value = ''
   try {
@@ -110,14 +114,16 @@ async function refreshRecords() {
       resultStatus: filterResult.value,
       isMedicalStaff: filterMedicalStaff.value === '' ? undefined : filterMedicalStaff.value,
     })
+    if (seq !== refreshSeq) return
     rows.value = data.list.map(toRow)
     total.value = data.total
   } catch (error) {
+    if (seq !== refreshSeq) return
     rows.value = []
     total.value = 0
     loadError.value = error?.message || '答题记录加载失败，请稍后重试'
   } finally {
-    loading.value = false
+    if (seq === refreshSeq) loading.value = false
   }
 }
 
