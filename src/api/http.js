@@ -1,7 +1,13 @@
 import { clearAdminAuth, getAdminToken, isSkipAdminAuth } from '@/store/admin/auth'
 
-// 生产包读不到 .env.development。未配置时直接请求这台后端，避免打到前端自己的域名。
-const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://47.108.175.101:6327'
+// 接口根地址由 VITE_API_BASE_URL 提供，业务路径自带 /api 前缀，这里不再拼接。
+// 生产必须显式配置，缺失时直接报错，避免静默请求到旧服务器或前端自身域名。
+// 开发未配置时留空，走 vite.config.js 的 /api 代理（相对路径）。
+const baseURL = String(import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+
+if (import.meta.env.PROD && !baseURL) {
+  throw new Error('缺少 VITE_API_BASE_URL：请在 .env.production 中配置后端域名')
+}
 
 async function parseBody(response) {
   const text = await response.text()

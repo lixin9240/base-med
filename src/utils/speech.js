@@ -5,7 +5,11 @@
 
 import { toast } from '@/utils/toast'
 
-const speechBase = String(import.meta.env.VITE_API_BASE_URL || 'http://47.108.175.101:6327').replace(/\/$/, '')
+const speechBase = String(import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+
+if (import.meta.env.PROD && !speechBase) {
+  throw new Error('缺少 VITE_API_BASE_URL：请在 .env.production 中配置后端域名')
+}
 
 let player = null
 let objectUrl = ''

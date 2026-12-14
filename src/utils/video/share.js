@@ -1,6 +1,6 @@
 /** 已部署的用户端站点。后端链接里的旧域名在展示、复制、预览时换成这里。 */
 const USER_SITE_ORIGIN = (
-  import.meta.env.VITE_H5_BASE_URL || 'http://139.155.154.172:5557'
+  import.meta.env.VITE_H5_BASE_URL || 'https://www.xinyueyishuwang.com'
 ).replace(/\/$/, '')
 
 /**
