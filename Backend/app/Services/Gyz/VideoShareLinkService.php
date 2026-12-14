@@ -164,7 +164,7 @@ class VideoShareLinkService
     /**
      * 统一对外结构
      *
-     * @param  Video  $video  关联视频（用于返回其 OSS 直链）
+     * @param  Video  $video  关联视频（用于返回其播放地址）
      * @return array<string, mixed>
      */
     private function formatLink(VideoShareLink $link, Video $video): array
@@ -172,8 +172,8 @@ class VideoShareLinkService
         return [
             'id' => (int) $link->id,
             'video_id' => (int) $link->video_id,
-            // 视频的 OSS 直链（本地上传 source_type=2 完成后回填；填写链接 source_type=1 为手工填写的 OSS 地址）
-            'video_url' => $video->video_url ?? '',
+            // 视频播放地址（CDN）：本地上传由 2.2.8 回填 Object Key 后实时生成，填写链接则为其原始地址
+            'video_url' => $video->playUrl(),
             'url' => $this->buildUrl($link),
             'token' => $link->token,
             'expire_type' => $link->expire_type,

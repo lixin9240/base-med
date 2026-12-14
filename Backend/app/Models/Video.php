@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\MediaUrl;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -36,6 +37,27 @@ class Video extends Model
     public function category()
     {
         return $this->belongsTo(Category::class, 'category_id');
+    }
+
+    /**
+     * 对外播放地址（CDN）
+     *
+     * 库里 video_url 兼容两种历史形态：OSS 完整地址、上传后回填的 Object Key；
+     * 未回填 video_url 时按 oss_path 兜底，最终一律经 MediaUrl 转成 CDN 地址。
+     */
+    public function playUrl(): string
+    {
+        $source = blank($this->video_url) ? $this->oss_path : $this->video_url;
+
+        return MediaUrl::cdnUrl($source);
+    }
+
+    /**
+     * 对外封面地址（CDN）
+     */
+    public function coverUrl(): string
+    {
+        return MediaUrl::cdnUrl($this->cover_url);
     }
 
     public function topic()

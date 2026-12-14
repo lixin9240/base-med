@@ -40,7 +40,7 @@ class VideoService
                 'category_name' => $video->category->name ?? '',
                 'speaker' => $video->speaker,
                 'brief_intro' => $video->brief_intro,
-                'cover_url' => $video->cover_url ?? '',
+                'cover_url' => $video->coverUrl(),
             ])
             ->values()
             ->all();
@@ -89,8 +89,9 @@ class VideoService
             'speaker_org' => $video->speaker_org,
             'brief_intro' => $video->brief_intro,
             'text_key_points' => $video->text_key_points,
-            'video_url' => $video->video_url ?? '',
-            'cover_url' => $video->cover_url ?? '',
+            // 对外统一返回 CDN 播放地址
+            'video_url' => $video->playUrl(),
+            'cover_url' => $video->coverUrl(),
             'duration' => (int) $video->duration,
             'exam_state' => [
                 'pre_submitted' => $pretestSubmitted ? 1 : 0,

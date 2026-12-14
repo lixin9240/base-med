@@ -1224,7 +1224,7 @@
 {
     "id": 1,
     "video_id": 1,
-    "video_url": "https://oss.example.com/videos/cpr.mp4",
+    "video_url": "https://video.example.com/videos/cpr.mp4",
     "url": "https://h5.example.com/share?token=AbCdEf123456",
     "token": "AbCdEf123456",
     "expire_type": 7,
@@ -1245,6 +1245,8 @@
 | status | int | 1 生效中 / 0 已撤回 |
 
 > 说明：同一视频重复生成即「重新生成」，旧链接失效，以最新一条生效链接为准。
+>
+> 说明：`video_url` 为后端统一生成的 CDN 播放地址（本地上传的视频库里只存 Object Key，播放时由 CDN 域名拼接）；`source_type=1` 填写第三方外链时原样返回，不做改写。
 
 ### 2.13.2 获取当前生效链接详情
 - 路径：`GET /api/admin/share-link/detail`
@@ -1381,7 +1383,7 @@
 | speaker            | string | 主讲人，页面展示「郭军 · 主任医师」                          |
 | speaker_org        | string | 主讲人单位（机构来源行）                                     |
 | text_key_points    | text   | 文字要点：段落前用【小标题】，`**文字**` 表示加粗强调        |
-| video_url / duration | -    | 播放地址（秒）；播放器展示时间「0:00 / 0:43」                |
+| video_url / duration | -    | 播放地址（CDN 域名，秒）；播放器展示时间「0:00 / 0:43」      |
 
 | exam_state 字段 | 类型        | 备注                               |
 | --------------- | ----------- | ---------------------------------- |

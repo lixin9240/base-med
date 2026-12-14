@@ -6,6 +6,7 @@ use App\Enums\ResponseCode;
 use App\Exceptions\BusinessException;
 use App\Models\Topic;
 use App\Models\Video;
+use App\Support\MediaUrl;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 class TopicService
@@ -43,7 +44,7 @@ class TopicService
             $paginator->getCollection()->map(fn (Topic $topic) => [
                 'id' => (int) $topic->id,
                 'name' => $topic->name,
-                'cover_url' => $topic->cover_url,
+                'cover_url' => $topic->coverUrl(),
                 'intro' => $topic->intro,
                 'sort_order' => (int) $topic->sort_order,
                 'status' => (int) $topic->status,
@@ -64,7 +65,7 @@ class TopicService
     {
         $topic = Topic::create([
             'name' => $data['name'],
-            'cover_url' => $data['cover_url'] ?? '',
+            'cover_url' => MediaUrl::storageUrl($data['cover_url'] ?? ''),
             'intro' => $data['intro'] ?? '',
             'sort_order' => $data['sort_order'] ?? 0,
             'status' => (int) ($data['status'] ?? 1),
@@ -92,7 +93,7 @@ class TopicService
 
         $topic->update([
             'name' => $data['name'] ?? $topic->name,
-            'cover_url' => $data['cover_url'] ?? $topic->cover_url,
+            'cover_url' => MediaUrl::storageUrl($data['cover_url'] ?? $topic->cover_url),
             'intro' => $data['intro'] ?? $topic->intro,
             'sort_order' => $data['sort_order'] ?? $topic->sort_order,
             'status' => (int) ($data['status'] ?? $topic->status),

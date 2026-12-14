@@ -10,6 +10,7 @@ use App\Models\SystemConfig;
 use App\Models\Topic;
 use App\Models\Video;
 use App\Models\VideoShareLink;
+use App\Support\MediaUrl;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -88,7 +89,7 @@ class VideoService
                 'id' => (int) $video->id,
                 'title' => $video->title,
                 'category_name' => $video->category->name ?? null,
-                'cover_url' => $video->cover_url ?? '',
+                'cover_url' => $video->coverUrl(),
                 'speaker' => $video->speaker,
                 'speaker_title' => $video->speaker_title,
                 'question_count' => $questionCount,
@@ -137,8 +138,9 @@ class VideoService
             'speaker_org' => $video->speaker_org,
             'brief_intro' => $video->brief_intro,
             'source_type' => (int) $video->source_type,
-            'video_url' => $video->video_url ?? '',
-            'cover_url' => $video->cover_url ?? '',
+            // 对外统一返回 CDN 播放地址（库里存的是 OSS 地址或 Object Key）
+            'video_url' => $video->playUrl(),
+            'cover_url' => $video->coverUrl(),
             'text_key_points' => $video->text_key_points,
             'status' => (int) $video->status,
             'sort_order' => (int) $video->sort_order,
@@ -177,8 +179,9 @@ class VideoService
             'text_key_points' => $data['text_key_points'] ?? '',
             'source_type' => $data['source_type'],
             // source_type=2（本地上传）时可先不传 video_url，由 2.2.7/2.2.8 完成上传后回填
-            'video_url' => $data['video_url'] ?? '',
-            'cover_url' => $data['cover_url'] ?? '',
+            'video_url' => MediaUrl::storageUrl($data['video_url'] ?? ''),
+            // 落库统一存存储侧地址，避免数据库被 CDN 域名绑死
+            'cover_url' => MediaUrl::storageUrl($data['cover_url'] ?? ''),
             // 填写链接的视频无转码流程恒为已完成（2）；本地上传完成后由 2.2.8 回填
             'transcode_status' => (int) $data['source_type'] === 1 ? 2 : 0,
             'sort_order' => $data['sort_order'] ?? 5,
@@ -220,6 +223,16 @@ class VideoService
             $this->ensureCategoryExists($categoryId);
         }
 
+        $sourceType = (int) $data['source_type'];
+
+        // 视频地址来源：
+        // - 填写链接（1）：以前端提交的链接为准
+        // - 本地上传（2）：地址由 2.2.8 上传完成回填 Object Key，这里忽略表单回传的播放地址，
+        //   否则编辑弹窗把 CDN 地址原样提交回来，会把库里干净的 Key 覆盖成 CDN 域名
+        $videoUrl = $sourceType === 1
+            ? MediaUrl::storageUrl($data['video_url'] ?? '')
+            : (string) $video->video_url;
+
         $video->update([
             'title' => $data['title'],
             'category_id' => $categoryId,
@@ -230,11 +243,11 @@ class VideoService
             'speaker_org' => $data['speaker_org'] ?? '',
             'brief_intro' => $data['brief_intro'],
             'text_key_points' => $data['text_key_points'] ?? '',
-            'source_type' => $data['source_type'],
-            'video_url' => $data['video_url'] ?? $video->video_url,
-            'cover_url' => $data['cover_url'] ?? $video->cover_url,
+            'source_type' => $sourceType,
+            'video_url' => $videoUrl,
+            'cover_url' => MediaUrl::storageUrl($data['cover_url'] ?? $video->cover_url),
             // 改为填写链接时无转码流程，恒为已完成（2）
-            'transcode_status' => (int) $data['source_type'] === 1 ? 2 : (int) $video->transcode_status,
+            'transcode_status' => $sourceType === 1 ? 2 : (int) $video->transcode_status,
             'sort_order' => $data['sort_order'] ?? $video->sort_order,
             'status' => $data['status'],
         ]);
@@ -529,7 +542,7 @@ class VideoService
         ]);
 
         return [
-            'url' => $disk->url($ossPath),
+            'url' => MediaUrl::cdnUrl($ossPath),
         ];
     }
 
@@ -618,8 +631,9 @@ class VideoService
 
         // 本地模拟：无真实转码服务，合并完成即视为转码完成；
         // 真实环境由转码服务异步回调更新 transcode_status，并回填时长与封面
+        // video_url 落库存 Object Key，播放地址由 MediaUrl 按 CDN 域名实时生成
         $video->update([
-            'video_url' => $disk->url($ossPath),
+            'video_url' => $ossPath,
             'oss_path' => $ossPath,
             'file_size' => $fileSize,
             'transcode_status' => 2,
@@ -696,7 +710,7 @@ class VideoService
         $disk->deleteDirectory($partsDir);
 
         $video->update([
-            'video_url' => $disk->url($ossPath),
+            'video_url' => $ossPath,
             'oss_path' => $ossPath,
             'file_size' => $fileSize,
             'transcode_status' => 2,
@@ -719,7 +733,9 @@ class VideoService
     {
         return [
             'video_id' => (int) $video->id,
-            'video_url' => $video->video_url,
+            // 返回 CDN 播放地址供前端预览/回填；库里存的仍是 Object Key
+            'video_url' => $video->playUrl(),
+            'oss_path' => (string) $video->oss_path,
             'transcode_status' => (int) $video->transcode_status,
         ];
     }
