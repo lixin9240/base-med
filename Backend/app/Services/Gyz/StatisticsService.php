@@ -6,6 +6,7 @@ use App\Models\ExamAnswer;
 use App\Models\ExamRecord;
 use App\Models\SystemConfig;
 use App\Models\Video;
+use App\Models\VideoProgress;
 use App\Models\VisitRecord;
 use App\Services\Traits\FiltersByMedicalStaff;
 use Illuminate\Support\Collection;
@@ -37,14 +38,17 @@ class StatisticsService
             ->first();
 
         $totalTimes = (int) ($agg->total_times ?? 0);
+        $entryTotal = $this->answeredEntryTotal($isMedicalStaff);
 
         return [
             'video_total' => Video::count(),
             'video_online' => Video::query()->where('status', 1)->count(),
-            // 总点击量：用户每次点击视频进入即生成一条 visit_record，不受医护筛选影响
-            'click_total' => $this->answeredEntryTotal(),
+            // 总点击量：visit_record 记录数，按答题第一题「是否医护人员」的作答归属筛选
+            'click_total' => $entryTotal,
+            // 总观看时长（秒）：video_progress.watched_seconds 合计，同样按医护身份筛选
+            'watch_total_seconds' => $this->watchTotalSeconds($isMedicalStaff),
             'answer_total_times' => $totalTimes,
-            'answer_entry_total' => $this->answeredEntryTotal(),
+            'answer_entry_total' => $entryTotal,
             'avg_accuracy' => $totalTimes > 0 ? (int) $agg->post_avg_accuracy : null,
             'pre_avg_accuracy' => $totalTimes > 0 ? (int) $agg->pre_avg_accuracy : null,
             'post_avg_accuracy' => $totalTimes > 0 ? (int) $agg->post_avg_accuracy : null,
@@ -55,11 +59,72 @@ class StatisticsService
     }
 
     /**
-     * 公共端：进入答题页人数（visit_record 记录数，不受医护筛选影响）
+     * 公共端：进入答题页人数（visit_record 记录数，按医护身份筛选）
      */
-    public function answeredEntryTotal(): int
+    public function answeredEntryTotal(?int $isMedicalStaff = null): int
     {
-        return VisitRecord::query()->count();
+        $query = VisitRecord::query();
+        $this->applyVisitMedicalStaffFilter($query, $isMedicalStaff);
+
+        return $query->count();
+    }
+
+    /**
+     * 公共端：总观看时长（video_progress.watched_seconds 合计，按医护身份筛选）
+     */
+    public function watchTotalSeconds(?int $isMedicalStaff = null): int
+    {
+        $query = VideoProgress::query();
+        $this->applyVisitMedicalStaffFilter($query, $isMedicalStaff, 'video_progress.user_id');
+
+        return (int) $query->sum('watched_seconds');
+    }
+
+    /**
+     * 按「是否医护人员」筛选访问记录（点击量、进入答题页人数）。
+     *
+     * 身份来自学前答题第一题「请问您是否为医护人员？」：
+     * 尚未完成看完答题时答案暂存在 exam_pretest，完成后落到 exam_record。
+     * 约定：1=医护；0=非医护（含未采集 null、从未作答的访问）；未传不筛。
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @param  string  $userIdColumn 与 visit_record.id 对应的用户列（visit_record / video_progress 等表使用）
+     */
+    private function applyVisitMedicalStaffFilter($query, ?int $isMedicalStaff, string $userIdColumn = 'visit_record.id'): void
+    {
+        if ($isMedicalStaff === null || $isMedicalStaff === '') {
+            return;
+        }
+
+        if ((int) $isMedicalStaff === 1) {
+            $query->where(function ($inner) use ($userIdColumn) {
+                $inner->whereExists(function ($sub) use ($userIdColumn) {
+                    $sub->selectRaw('1')
+                        ->from('exam_record')
+                        ->whereColumn('exam_record.user_id', $userIdColumn)
+                        ->where('exam_record.is_medical_staff', 1);
+                })->orWhereExists(function ($sub) use ($userIdColumn) {
+                    $sub->selectRaw('1')
+                        ->from('exam_pretest')
+                        ->whereColumn('exam_pretest.user_id', $userIdColumn)
+                        ->where('exam_pretest.is_medical_staff', 1);
+                });
+            });
+
+            return;
+        }
+
+        $query->whereNotExists(function ($sub) use ($userIdColumn) {
+            $sub->selectRaw('1')
+                ->from('exam_record')
+                ->whereColumn('exam_record.user_id', $userIdColumn)
+                ->where('exam_record.is_medical_staff', 1);
+        })->whereNotExists(function ($sub) use ($userIdColumn) {
+            $sub->selectRaw('1')
+                ->from('exam_pretest')
+                ->whereColumn('exam_pretest.user_id', $userIdColumn)
+                ->where('exam_pretest.is_medical_staff', 1);
+        });
     }
 
     /**
@@ -126,11 +191,11 @@ class StatisticsService
     }
 
     /**
-     * 2.6.5 各视频点击量（visit_record 按视频聚合，不受医护筛选影响）
+     * 2.6.5 各视频点击量（visit_record 按视频聚合，按医护身份筛选）
      *
      * @return array<int, array<string, mixed>>
      */
-    public function videoClickList(): array
+    public function videoClickList(?int $isMedicalStaff = null): array
     {
         $videos = Video::query()
             ->with('category:id,name')
@@ -138,7 +203,10 @@ class StatisticsService
             ->orderBy('id')
             ->get();
 
-        $clicks = VisitRecord::query()
+        $clicksQuery = VisitRecord::query();
+        $this->applyVisitMedicalStaffFilter($clicksQuery, $isMedicalStaff);
+
+        $clicks = $clicksQuery
             ->leftJoin('video_share_link', 'visit_record.share_link_id', '=', 'video_share_link.id')
             ->selectRaw('COALESCE(visit_record.video_id, video_share_link.video_id) AS click_video_id, COUNT(*) AS click_times')
             ->groupByRaw('COALESCE(visit_record.video_id, video_share_link.video_id)')
@@ -153,6 +221,40 @@ class StatisticsService
                 'category_name' => $video->category->name ?? null,
                 'status' => (int) $video->status,
                 'click_times' => $clicks[(int) $video->id] ?? 0,
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * 2.6.6 各视频总观看时长（video_progress 按视频聚合，按医护身份筛选）
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function videoWatchList(?int $isMedicalStaff = null): array
+    {
+        $videos = Video::query()
+            ->with('category:id,name')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        $query = VideoProgress::query();
+        $this->applyVisitMedicalStaffFilter($query, $isMedicalStaff, 'video_progress.user_id');
+
+        $watches = $query
+            ->selectRaw('video_id, SUM(watched_seconds) AS watch_seconds')
+            ->groupBy('video_id')
+            ->get()
+            ->mapWithKeys(fn ($row) => [(int) $row->video_id => (int) $row->watch_seconds])
+            ->all();
+
+        return $videos->map(function (Video $video) use ($watches) {
+            return [
+                'video_id' => (int) $video->id,
+                'title' => $video->title,
+                'category_name' => $video->category->name ?? null,
+                'status' => (int) $video->status,
+                'watch_seconds' => $watches[(int) $video->id] ?? 0,
             ];
         })->values()->all();
     }

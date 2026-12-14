@@ -50,14 +50,14 @@ export async function listAdminStatisticsWrongQuestions(isMedicalStaff) {
   return unwrapList(body, '最容易答错的题加载失败：服务未返回标准数据')
 }
 
-/** 各视频点击量（2.6.5）：全量数组，跟随医护筛选 */
+/** 各视频点击量（2.6.5）：全量数组，按答题第一题「是否医护人员」筛选 */
 export async function listAdminStatisticsVideoClicks(isMedicalStaff) {
   const body = await get(withQuery(VIDEO_CLICKS_PATH, isMedicalStaff))
   return unwrapList(body, '各视频点击量加载失败：服务未返回标准数据')
 }
 
-/** 各视频观看时长（2.6.6）：全量数组，返回秒数，跟随医护筛选 */
-export async function listAdminStatisticsVideoWatch(isMedicalStaff) {
+/** 各视频总观看时长（2.6.6）：全量数组，按答题第一题「是否医护人员」筛选 */
+export async function listAdminStatisticsVideoWatches(isMedicalStaff) {
   const body = await get(withQuery(VIDEO_WATCH_PATH, isMedicalStaff))
   return unwrapList(body, '各视频观看时长加载失败：服务未返回标准数据')
 }
