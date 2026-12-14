@@ -28,9 +28,14 @@ class StatisticsController extends Controller
         return Result::success('获取成功', $this->statisticsService->videoList($request->medicalStaffFilter()));
     }
 
-    public function videoClickList(): JsonResponse
+    public function videoClickList(StatisticsFilterRequest $request): JsonResponse
     {
-        return Result::success('获取成功', $this->statisticsService->videoClickList());
+        return Result::success('获取成功', $this->statisticsService->videoClickList($request->medicalStaffFilter()));
+    }
+
+    public function videoWatchList(StatisticsFilterRequest $request): JsonResponse
+    {
+        return Result::success('获取成功', $this->statisticsService->videoWatchList($request->medicalStaffFilter()));
     }
 
     public function wrongQuestion(StatisticsFilterRequest $request): JsonResponse

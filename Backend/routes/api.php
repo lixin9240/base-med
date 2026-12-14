@@ -273,6 +273,9 @@ Route::prefix('admin/statistics')->middleware('auth:admin')->group(function () {
 
     // 2.5.5 各视频点击量
     Route::get(uri: '/video-clicks', action: [StatisticsController::class, 'videoClickList']);
+
+    // 2.5.6 各视频总观看时长
+    Route::get(uri: '/video-watch', action: [StatisticsController::class, 'videoWatchList']);
 });
 
 /*
