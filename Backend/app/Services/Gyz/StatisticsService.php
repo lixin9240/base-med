@@ -41,6 +41,8 @@ class StatisticsService
         return [
             'video_total' => Video::count(),
             'video_online' => Video::query()->where('status', 1)->count(),
+            // 总点击量：用户每次点击视频进入即生成一条 visit_record，不受医护筛选影响
+            'click_total' => $this->answeredEntryTotal(),
             'answer_total_times' => $totalTimes,
             'answer_entry_total' => $this->answeredEntryTotal(),
             'avg_accuracy' => $totalTimes > 0 ? (int) $agg->post_avg_accuracy : null,
@@ -119,6 +121,38 @@ class StatisticsService
                 'pre_avg_accuracy' => $stat ? (int) $stat->pre_avg_accuracy : null,
                 'post_avg_accuracy' => $stat ? (int) $stat->post_avg_accuracy : null,
                 'pass_rate' => $stat ? (int) round($stat->pass_times / $stat->answer_times * 100) : null,
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * 2.6.5 各视频点击量（visit_record 按视频聚合，不受医护筛选影响）
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function videoClickList(): array
+    {
+        $videos = Video::query()
+            ->with('category:id,name')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        $clicks = VisitRecord::query()
+            ->leftJoin('video_share_link', 'visit_record.share_link_id', '=', 'video_share_link.id')
+            ->selectRaw('COALESCE(visit_record.video_id, video_share_link.video_id) AS click_video_id, COUNT(*) AS click_times')
+            ->groupByRaw('COALESCE(visit_record.video_id, video_share_link.video_id)')
+            ->get()
+            ->mapWithKeys(fn ($row) => [(int) $row->click_video_id => (int) $row->click_times])
+            ->all();
+
+        return $videos->map(function (Video $video) use ($clicks) {
+            return [
+                'video_id' => (int) $video->id,
+                'title' => $video->title,
+                'category_name' => $video->category->name ?? null,
+                'status' => (int) $video->status,
+                'click_times' => $clicks[(int) $video->id] ?? 0,
             ];
         })->values()->all();
     }

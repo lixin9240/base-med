@@ -270,6 +270,9 @@ Route::prefix('admin/statistics')->middleware('auth:admin')->group(function () {
 
     // 2.5.4 导出统计（Excel 文件流）
     Route::get(uri: '/export', action: [StatisticsController::class, 'export']);
+
+    // 2.5.5 各视频点击量
+    Route::get(uri: '/video-clicks', action: [StatisticsController::class, 'videoClickList']);
 });
 
 /*
