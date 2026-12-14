@@ -4,6 +4,7 @@ const OVERVIEW_PATH = '/api/admin/statistics/overview'
 const VIDEO_LIST_PATH = '/api/admin/statistics/video-list'
 const WRONG_QUESTION_PATH = '/api/admin/statistics/wrong-question'
 const VIDEO_CLICKS_PATH = '/api/admin/statistics/video-clicks'
+const VIDEO_WATCH_PATH = '/api/admin/statistics/video-watch'
 const EXPORT_PATH = '/api/admin/statistics/export'
 
 /** 数组型响应：兼容 { code, data: [...] } 信封与直接返回数组两种形式 */
@@ -49,10 +50,16 @@ export async function listAdminStatisticsWrongQuestions(isMedicalStaff) {
   return unwrapList(body, '最容易答错的题加载失败：服务未返回标准数据')
 }
 
-/** 各视频点击量（2.6.5）：全量数组，不受医护筛选影响 */
-export async function listAdminStatisticsVideoClicks() {
-  const body = await get(VIDEO_CLICKS_PATH)
+/** 各视频点击量（2.6.5）：全量数组，按答题第一题「是否医护人员」筛选 */
+export async function listAdminStatisticsVideoClicks(isMedicalStaff) {
+  const body = await get(withQuery(VIDEO_CLICKS_PATH, isMedicalStaff))
   return unwrapList(body, '各视频点击量加载失败：服务未返回标准数据')
+}
+
+/** 各视频总观看时长（2.6.6）：全量数组，按答题第一题「是否医护人员」筛选 */
+export async function listAdminStatisticsVideoWatches(isMedicalStaff) {
+  const body = await get(withQuery(VIDEO_WATCH_PATH, isMedicalStaff))
+  return unwrapList(body, '各视频观看时长加载失败：服务未返回标准数据')
 }
 
 /**

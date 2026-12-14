@@ -40,6 +40,7 @@ export {
   exportAdminStatistics,
   getAdminStatisticsOverview,
   listAdminStatisticsVideoClicks,
+  listAdminStatisticsVideoWatches,
   listAdminStatisticsVideos,
   listAdminStatisticsWrongQuestions,
 } from './statistics'
