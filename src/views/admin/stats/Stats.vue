@@ -5,6 +5,7 @@ import {
   getAdminStatisticsOverview,
   listAdminRecords,
   listAdminStatisticsVideoClicks,
+  listAdminStatisticsVideoWatch,
   listAdminStatisticsVideos,
   listAdminStatisticsWrongQuestions,
 } from '@/api'
@@ -29,8 +30,10 @@ const medicalStaffScope = ref(1)
 const videoTotal = computed(() => Number(overview.value?.video_total) || 0)
 const publishedCount = computed(() => Number(overview.value?.video_online) || 0)
 const totalAttempts = computed(() => Number(overview.value?.answer_total_times) || 0)
-/** 总点击量：visit_record 计数，不受医护筛选影响 */
+/** 总点击量：visit_record 计数，跟随医护筛选 */
 const clickTotal = computed(() => Number(overview.value?.click_total) || 0)
+/** 总观看时长：秒数转可读文案，接口未返回时显示「—」 */
+const watchText = computed(() => formatDuration(overview.value?.watch_total_seconds))
 const avgPercent = computed(() => Number(overview.value?.avg_accuracy) || 0)
 const passRate = computed(() => Number(overview.value?.pass_rate) || 0)
 /** 通过线取自 system_config，接口未返回时回退本地默认值 */
@@ -47,8 +50,18 @@ function toPercent(value) {
   return value === null || value === undefined ? null : Number(value)
 }
 
-/** 把 2.6.2 接口返回的一条记录转成表格展示字段；clickMap 为 2.6.5 的 video_id → click_times */
-function toVideoRow(item, clickMap) {
+/** 观看时长格式化：<60 秒显示秒，<3600 显示分钟，其余显示小时（1 位小数） */
+function formatDuration(value) {
+  if (value === null || value === undefined || value === '') return null
+  const seconds = Number(value)
+  if (!Number.isFinite(seconds) || seconds < 0) return null
+  if (seconds < 60) return `${Math.round(seconds)} 秒`
+  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟`
+  return `${(seconds / 3600).toFixed(1)} 小时`
+}
+
+/** 把 2.6.2 接口返回的一条记录转成表格展示字段；clickMap / watchMap 为 2.6.5、2.6.6 的 video_id → 数值 */
+function toVideoRow(item, clickMap, watchMap) {
   const videoId = Number(item.video_id)
   return {
     id: item.video_id,
@@ -56,6 +69,7 @@ function toVideoRow(item, clickMap) {
     category: item.category_name || '',
     published: Number(item.status) === 1,
     clicks: clickMap.has(videoId) ? clickMap.get(videoId) : null,
+    watch: watchMap.has(videoId) ? formatDuration(watchMap.get(videoId)) : null,
     attempts: Number(item.answer_times) || 0,
     // 后端字段名为 pre_avg_accuracy / post_avg_accuracy，兼容旧字段写法
     pretestPercent: toPercent(item.pre_avg_accuracy ?? item.pretest_accuracy),
@@ -92,21 +106,25 @@ async function refreshStatistics() {
   const scope = medicalStaffScope.value
   try {
     // 统计接口仍带筛选参数；同时拉答题记录做前端兜底重算（后端未部署时切换仍有效）
-    const [overviewData, videos, questions, allRecords, clicks] = await Promise.all([
+    const [overviewData, videos, questions, allRecords, clicks, watch] = await Promise.all([
       getAdminStatisticsOverview(scope).catch(() => getAdminStatisticsOverview()),
       listAdminStatisticsVideos(scope).catch(() => listAdminStatisticsVideos()),
       listAdminStatisticsWrongQuestions(scope).catch(() => listAdminStatisticsWrongQuestions()),
       fetchAllExamRecords(listAdminRecords),
-      listAdminStatisticsVideoClicks().catch(() => []),
+      listAdminStatisticsVideoClicks(scope).catch(() => []),
+      listAdminStatisticsVideoWatch(scope).catch(() => []),
     ])
 
     const filtered = allRecords.filter((item) => matchesMedicalStaff(item, scope))
     const hasStaffField = allRecords.some(
       (item) => item.is_medical_staff !== undefined,
     )
-    /** 点击量来自独立接口，按 video_id 合并进表格行 */
+    /** 点击量、观看时长来自独立接口，按 video_id 合并进表格行 */
     const clickMap = new Map(
       clicks.map((item) => [Number(item.video_id), Number(item.click_times) || 0]),
+    )
+    const watchMap = new Map(
+      watch.map((item) => [Number(item.video_id), Number(item.watch_seconds) || 0]),
     )
     const videoRows = hasStaffField
       ? buildVideoStatsFromRecords(videos, filtered)
@@ -117,7 +135,7 @@ async function refreshStatistics() {
     } else {
       overview.value = overviewData
     }
-    videoStats.value = videoRows.map((item) => toVideoRow(item, clickMap))
+    videoStats.value = videoRows.map((item) => toVideoRow(item, clickMap, watchMap))
     // 易错题依赖作答明细，前端无法可靠重算，仍用接口结果
     errorQuestions.value = questions.map(toQuestionRow)
   } catch (error) {
@@ -309,6 +327,28 @@ async function exportStatistics() {
 
       <div class="stat-card">
         <div class="stat-card__label">
+          观看时长
+          <span class="stat-card__icon">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5.5l3.5 2" />
+            </svg>
+          </span>
+        </div>
+        <p class="stat-card__num">{{ watchText === null ? '—' : watchText }}</p>
+        <p class="stat-card__sub">用户观看视频的时长合计</p>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-card__label">
           平均正确率
           <span class="stat-card__icon">
             <svg
@@ -380,6 +420,7 @@ async function exportStatistics() {
           <span class="col col--status">状态</span>
           <span class="col col--num">答题次数</span>
           <span class="col col--click">点击量</span>
+          <span class="col col--duration">观看时长</span>
           <span class="col col--num">题前正确率</span>
           <span class="col col--num">题后正确率</span>
           <span class="col col--rate">通过率</span>
@@ -401,6 +442,9 @@ async function exportStatistics() {
           <span class="col col--num">{{ video.attempts }}</span>
           <span class="col col--click">
             {{ video.clicks === null ? '—' : video.clicks }}
+          </span>
+          <span class="col col--duration">
+            {{ video.watch === null ? '—' : video.watch }}
           </span>
           <span class="col col--num">
             {{ video.pretestPercent === null ? '—' : `${video.pretestPercent}%` }}
@@ -592,7 +636,7 @@ async function exportStatistics() {
 /* ===== 统计卡 ===== */
 .stat-cards {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: var(--sp-4);
 }
 
@@ -822,6 +866,11 @@ async function exportStatistics() {
   justify-content: center;
 }
 
+.col--duration {
+  flex: 0.9;
+  justify-content: center;
+}
+
 .rate__num {
   min-width: 42px;
   text-align: right;
@@ -904,7 +953,7 @@ async function exportStatistics() {
 
   .vtable__head,
   .vtable__row {
-    min-width: 960px;
+    min-width: 1040px;
   }
 
   .qtable__head,
