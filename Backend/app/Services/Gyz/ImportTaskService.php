@@ -10,6 +10,7 @@ use App\Models\Question;
 use App\Models\Topic;
 use App\Models\Video;
 use App\Models\VideoQuestion;
+use App\Support\MediaUrl;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -346,7 +347,8 @@ class ImportTaskService
             if (! $topic) {
                 $topic = Topic::create([
                     'name' => $name,
-                    'cover_url' => $this->cell($row, 1),
+                    // Excel 里可能是 CDN 地址，落库统一换成 OSS 原始地址
+                    'cover_url' => MediaUrl::storageUrl($this->cell($row, 1)),
                     'intro' => $this->cell($row, 2),
                     'sort_order' => $this->cell($row, 3) !== '' ? (int) $this->cell($row, 3) : 0,
                     'status' => 1,
@@ -388,8 +390,8 @@ class ImportTaskService
                     'brief_intro' => $this->cell($row, 6),
                     'text_key_points' => $this->cell($row, 9) ?: null,
                     'source_type' => 1,
-                    'video_url' => $this->cell($row, 7),
-                    'cover_url' => $this->cell($row, 8),
+                    'video_url' => MediaUrl::storageUrl($this->cell($row, 7)),
+                    'cover_url' => MediaUrl::storageUrl($this->cell($row, 8)),
                     'transcode_status' => 2,
                     'sort_order' => $this->cell($row, 10) !== '' ? (int) $this->cell($row, 10) : 5,
                     'status' => $this->cell($row, 11) !== '' ? (int) $this->cell($row, 11) : 1,

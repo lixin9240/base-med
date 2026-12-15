@@ -225,13 +225,12 @@ class VideoService
 
         $sourceType = (int) $data['source_type'];
 
-        // 视频地址来源：
-        // - 填写链接（1）：以前端提交的链接为准
-        // - 本地上传（2）：地址由 2.2.8 上传完成回填 Object Key，这里忽略表单回传的播放地址，
-        //   否则编辑弹窗把 CDN 地址原样提交回来，会把库里干净的 Key 覆盖成 CDN 域名
-        $videoUrl = $sourceType === 1
-            ? MediaUrl::storageUrl($data['video_url'] ?? '')
-            : (string) $video->video_url;
+        // 库里只存 OSS 原始地址：编辑弹窗回填的是 CDN 地址，落库前换回 OSS 域名，
+        // 保证历史 OSS 地址不被改写；未提交地址（本地上传且未重传）时保持原值
+        $submittedVideoUrl = trim((string) ($data['video_url'] ?? ''));
+        $videoUrl = $submittedVideoUrl === ''
+            ? (string) $video->video_url
+            : MediaUrl::storageUrl($submittedVideoUrl);
 
         $video->update([
             'title' => $data['title'],
@@ -631,9 +630,9 @@ class VideoService
 
         // 本地模拟：无真实转码服务，合并完成即视为转码完成；
         // 真实环境由转码服务异步回调更新 transcode_status，并回填时长与封面
-        // video_url 落库存 Object Key，播放地址由 MediaUrl 按 CDN 域名实时生成
+        // 库里保存 OSS 原始完整地址（方案 A），播放地址在接口返回时由 MediaUrl 换成 CDN 域名
         $video->update([
-            'video_url' => $ossPath,
+            'video_url' => $disk->url($ossPath),
             'oss_path' => $ossPath,
             'file_size' => $fileSize,
             'transcode_status' => 2,
@@ -710,7 +709,7 @@ class VideoService
         $disk->deleteDirectory($partsDir);
 
         $video->update([
-            'video_url' => $ossPath,
+            'video_url' => $disk->url($ossPath),
             'oss_path' => $ossPath,
             'file_size' => $fileSize,
             'transcode_status' => 2,

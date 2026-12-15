@@ -5,111 +5,76 @@ namespace App\Support;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * 媒体地址统一解析（OSS 对象存储 ↔ CDN 播放域名）
+ * 媒体地址统一解析（OSS 域名 ↔ CDN 播放域名）
  *
- * 数据库只保存「OSS 地址」或「对象 Key」，对外（接口返回值、播放地址）统一经本类
- * 转成 CDN 地址；CDN 域名变更时只改 .env 的 OSS_CDN_URL，不必改数据库。
+ * 数据库保存 OSS 原始完整地址；对外输出时只把域名替换成 CDN 域名，路径与查询参数原样保留。
+ * CDN 域名变更只改 .env 的 OSS_CDN_URL，不涉及数据迁移。
  */
 final class MediaUrl
 {
     /**
-     * 存储地址 / 对象 Key → 对外播放地址（CDN）
+     * 存储地址 → 对外播放地址（CDN）
      *
      * - 空值返回空串
-     * - OSS 地址、相对 Object Key → CDN 地址（未配置 CDN 时回退 OSS 直链）
-     * - 第三方外链（如腾讯云点播）→ 原样返回，不做任何拼接
+     * - 已是 CDN 地址：原样返回，不重复转换
+     * - OSS 地址：只替换域名，路径与查询参数保留
+     * - 相对 Object Key（历史中间态数据）：拼 CDN 域名
+     * - 第三方外链：原样返回，不做任何改写
      */
     public static function cdnUrl(?string $urlOrKey): string
     {
-        $value = trim((string) $urlOrKey);
+        $value = self::normalize($urlOrKey);
 
         if ($value === '') {
             return '';
         }
 
-        $key = self::objectKey($value);
+        // 相对 Object Key：没有可替换的域名，直接拼；CDN 未配置时回退 OSS 直链
+        if (! self::isAbsolute($value)) {
+            $cdn = self::cdnDomain();
 
-        if ($key === null) {
+            return $cdn === '' ? self::ossUrl($value) : $cdn . '/' . ltrim($value, '/');
+        }
+
+        // 第三方外链不动
+        if (! self::isOwnedHost($value)) {
             return $value;
         }
 
-        $domain = self::cdnDomain();
+        $cdn = self::cdnDomain();
 
-        if ($domain === '') {
-            return self::ossUrl($key);
+        // 未配置 CDN 或已经是 CDN 地址：原样返回
+        if ($cdn === '' || self::isUnderHost($value, $cdn)) {
+            return $value;
         }
 
-        return $domain . '/' . ltrim($key, '/');
+        return self::swapHost($value, $cdn);
     }
 
     /**
-     * 对外地址 → 落库用的存储地址（反向转换，避免数据库被 CDN 域名绑死）
+     * 对外地址 → 落库用的存储地址（保证库里始终是 OSS 原始地址）
      *
-     * CDN 地址会还原成 OSS 地址；其余（OSS 地址、相对 Key、外链）原样返回。
+     * 只把 CDN 域名换回 OSS 域名；OSS 地址、相对 Key、外链原样返回。
      */
     public static function storageUrl(?string $urlOrKey): string
     {
-        $value = trim((string) $urlOrKey);
+        $value = self::normalize($urlOrKey);
 
-        if ($value === '') {
-            return '';
+        if ($value === '' || ! self::isAbsolute($value)) {
+            return $value;
         }
 
-        if (self::isUnderHost($value, self::cdnDomain())) {
-            $key = self::objectKey($value);
-
-            return $key === null ? $value : self::ossUrl($key);
+        if (! self::isUnderHost($value, self::cdnDomain())) {
+            return $value;
         }
 
-        return $value;
+        $oss = self::ossDomain();
+
+        return $oss === '' ? $value : self::swapHost($value, $oss);
     }
 
     /**
-     * 存储地址 / 对象 Key → Object Key；非本 Bucket 的地址（外链）返回 null
-     */
-    public static function objectKey(?string $urlOrKey): ?string
-    {
-        $value = trim((string) $urlOrKey);
-
-        if ($value === '') {
-            return null;
-        }
-
-        // 不以协议开头的视为相对 Object Key，例如 video/2026/12/xxx.mp4
-        if (! preg_match('#^(?:https?:)?//#i', $value)) {
-            return self::stripRoot(ltrim($value, '/'));
-        }
-
-        $path = parse_url($value, PHP_URL_PATH);
-
-        if (! is_string($path) || $path === '' || $path === '/') {
-            return null;
-        }
-
-        if (! self::isOwnedHost($value)) {
-            return null;
-        }
-
-        return self::stripRoot(ltrim($path, '/'));
-    }
-
-    /**
-     * 生成 OSS 直链（未配置 CDN 时的兜底，相对 Key 会补上 bucket 域名）
-     */
-    public static function ossUrl(string $key): string
-    {
-        $key = ltrim($key, '/');
-
-        try {
-            return (string) Storage::disk('oss')->url($key);
-        } catch (\Throwable) {
-            // OSS 未配置（本地调试）时不让地址解析把业务接口拖挂
-            return $key;
-        }
-    }
-
-    /**
-     * 配置的 CDN 域名（已补协议、去尾部斜杠），未配置返回空串
+     * CDN 播放域名（已补协议、去尾部斜杠），未配置返回空串
      */
     public static function cdnDomain(): string
     {
@@ -124,6 +89,68 @@ final class MediaUrl
         }
 
         return rtrim($domain, '/');
+    }
+
+    /**
+     * OSS 域名（优先取 filesystems.disks.oss.url，缺省时按 bucket + endpoint 拼）
+     */
+    public static function ossDomain(): string
+    {
+        $url = trim((string) config('filesystems.disks.oss.url'));
+
+        if ($url !== '') {
+            return rtrim($url, '/');
+        }
+
+        $bucket = trim((string) config('filesystems.disks.oss.bucket'));
+        $endpoint = trim((string) config('filesystems.disks.oss.endpoint'));
+
+        if ($bucket === '' || $endpoint === '') {
+            return '';
+        }
+
+        $host = (string) (parse_url($endpoint, PHP_URL_HOST) ?: $endpoint);
+
+        return 'https://' . $bucket . '.' . $host;
+    }
+
+    /**
+     * 生成 OSS 直链（相对 Key 兜底，CDN 未配置时使用）
+     */
+    public static function ossUrl(string $key): string
+    {
+        $key = ltrim($key, '/');
+
+        try {
+            return (string) Storage::disk('oss')->url($key);
+        } catch (\Throwable) {
+            // OSS 未配置（本地调试）时不让地址解析把业务接口拖挂
+            return $key;
+        }
+    }
+
+    /**
+     * 去首尾空白
+     */
+    private static function normalize(?string $value): string
+    {
+        return trim((string) $value);
+    }
+
+    /**
+     * 是否为带域名的绝对地址（含协议相对地址 //host/path）
+     */
+    private static function isAbsolute(string $value): bool
+    {
+        return (bool) preg_match('#^(?:https?:)?//#i', $value);
+    }
+
+    /**
+     * 只替换协议与域名部分，路径、查询参数、锚点原样保留
+     */
+    private static function swapHost(string $url, string $domain): string
+    {
+        return (string) preg_replace('#^(?:https?:)?//[^/?\#]*#i', $domain, $url, 1);
     }
 
     /**
@@ -142,15 +169,9 @@ final class MediaUrl
             return true;
         }
 
-        if (self::isUnderHost($url, (string) config('filesystems.disks.oss.url'))) {
-            return true;
-        }
-
-        if (self::isUnderHost($url, self::cdnDomain())) {
-            return true;
-        }
-
-        return self::isUnderHost($url, (string) config('filesystems.disks.oss.endpoint'));
+        return self::isUnderHost($url, self::ossDomain())
+            || self::isUnderHost($url, self::cdnDomain())
+            || self::isUnderHost($url, (string) config('filesystems.disks.oss.endpoint'));
     }
 
     /**
@@ -158,8 +179,12 @@ final class MediaUrl
      */
     private static function isUnderHost(string $url, string $domain): bool
     {
+        if ($domain === '') {
+            return false;
+        }
+
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));
-        $target = strtolower((string) parse_url($domain, PHP_URL_HOST) ?: $domain);
+        $target = strtolower((string) (parse_url($domain, PHP_URL_HOST) ?: $domain));
         $target = ltrim($target, '.');
 
         if ($host === '' || $target === '') {
@@ -167,19 +192,5 @@ final class MediaUrl
         }
 
         return $host === $target || str_ends_with($host, '.' . $target);
-    }
-
-    /**
-     * 去掉 OSS root 前缀（OSS_PREFIX 非空时，Key 需与 disk root 保持一致）
-     */
-    private static function stripRoot(string $key): string
-    {
-        $root = trim((string) config('filesystems.disks.oss.root'), '/');
-
-        if ($root !== '' && str_starts_with($key, $root . '/')) {
-            return substr($key, strlen($root) + 1);
-        }
-
-        return $key;
     }
 }

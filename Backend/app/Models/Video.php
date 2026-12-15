@@ -42,8 +42,8 @@ class Video extends Model
     /**
      * 对外播放地址（CDN）
      *
-     * 库里 video_url 兼容两种历史形态：OSS 完整地址、上传后回填的 Object Key；
-     * 未回填 video_url 时按 oss_path 兜底，最终一律经 MediaUrl 转成 CDN 地址。
+     * 库里 video_url 保存 OSS 原始完整地址；历史脏数据 video_url 为空时按 oss_path 兜底。
+     * 无论哪种形态，出口统一经 MediaUrl 把域名换成 CDN 域名。
      */
     public function playUrl(): string
     {
